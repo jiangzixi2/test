@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>比特派TRC20授权DApp</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: Arial, sans-serif; }
+        body { padding: 20px; background: #f5f5f5; }
+        .container { max-width: 500px; margin: 0 auto; background: white; padding: 25px; border-radius: 12px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        h2 { text-align: center; color: #333; margin-bottom: 20px; }
+        .form-item { margin: 18px 0; }
+        label { display: block; margin-bottom: 8px; color: #555; font-weight: 600; }
+        input { width: 100%; padding: 12px 15px; border: 1px solid #ddd; border-radius: 8px; font-size: 16px; }
+        input:focus { outline: none; border-color: #007bff; }
+        button { width: 100%; padding: 14px; background: #007bff; color: white; border: none; border-radius: 8px; font-size: 16px; cursor: pointer; transition: background 0.3s; }
+        button:disabled { background: #ccc; cursor: not-allowed; }
+        button:hover:not(:disabled) { background: #0056b3; }
+        #wallet-info { text-align: center; margin: 10px 0; color: #666; font-size: 15px; }
+        #status { margin-top: 20px; padding: 12px; border-radius: 8px; font-size: 15px; text-align: center; }
+        .success { background: #d4edda; color: #155724; }
+        .error { background: #f8d7da; color: #721c24; }
+        .info { background: #d1ecf1; color: #0c5460; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>TRC20代币授权</h2>
+        
+        <!-- 钱包连接区域 -->
+        <button id="connectBtn">连接比特派钱包</button>
+        <div id="wallet-info">钱包地址：未连接</div>
+
+        <!-- 授权参数区域 -->
+        <div class="form-item">
+            <label>TRC20代币合约地址</label>
+            <input id="tokenAddr" placeholder="如Shasta USDT：TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs" 
+                   value="TG3XXyExBkPp9nzdajDZsozEu4BkaSJozs">
+        </div>
+        <div class="form-item">
+            <label>被授权地址（Spender）</label>
+            <input id="spenderAddr" placeholder="输入授权的第三方地址">
+        </div>
+        <div class="form-item">
+            <label>授权数量（代币单位，如100）</label>
+            <input id="amount" type="number" placeholder="请输入大于0的数值" step="0.000001">
+        </div>
+
+        <!-- 授权按钮 -->
+        <button id="approveBtn" disabled>发起授权</button>
+
+        <!-- 状态提示 -->
+        <div id="status"></div>
+    </div>
+
+    <!-- 引入TronWeb（备用，优先用比特派内置） -->
+    <script src="https://cdn.jsdelivr.net/npm/tronweb@5.3.2/dist/TronWeb.min.js"></script>
+    <script>
+        // 全局变量
+        let tronWeb = null;
+        let userAddr = '';
+
+        // DOM元素
+        const connectBtn = document.getElementById('connectBtn');
+        const approveBtn = document.getElementById('approveBtn');
+        const walletInfo = document.getElementById('wallet-info');
+        const status = document.getElementById('status');
+        const tokenAddrInput = document.getElementById('tokenAddr');
+        const spenderAddrInput = document.getElementById('spenderAddr');
+        const amountInput = document.getElementById('amount');
+
+        // 页面加载时检测比特派钱包
+        window.onload = async () => {
+            showStatus('正在检测比特派钱包...', 'info');
+            if (window.tronWeb && window.tronWeb.ready) {
+                tronWeb = window.tronWeb;
+                try {
+                    // 自动尝试连接钱包
+                    const addrs = await tronWeb.request({ method: 'tron_requestAccounts' });
+                    if (addrs.length > 0) {
+                        userAddr = addrs[0];
+                        updateWalletInfo();
+                        approveBtn.disabled = false;
+                        showStatus('比特派钱包已自动连接！', 'success');
+                    }
+                } catch (e) {
+                    showStatus('请手动点击连接钱包', 'info');
+                }
+            } else {
+                showStatus('未检测到比特派钱包，请在比特派DApp浏览器中打开', 'error');
+            }
+        };
+
+        // 连接钱包逻辑
+        connectBtn.addEventListener('click', async () => {
+            try {
+                if (!window.tronWeb) {
+                    showStatus('未检测到比特派钱包！', 'error');
+                    return;
+                }
+                tronWeb = window.tronWeb;
+                const addrs = await tronWeb.request({ method: 'tron_requestAccounts' });
+                if (addrs.length === 0) {
+                    showStatus('用户取消授权', 'error');
+                    return;
+                }
+                userAddr = addrs[0];
+                updateWalletInfo();
+                approveBtn.disabled = false;
+                showStatus('钱包连接成功！', 'success');
+            } catch (e) {
+                showStatus(`连接失败：${e.message}`, 'error');
+                console.error('连接钱包错误：', e);
+            }
+        });
+
+        // 发起授权逻辑
+        approveBtn.addEventListener('click', async () => {
+            try {
+                // 1. 获取并校验参数
+                const tokenAddr = tokenAddrInput.value.trim();
+                const spenderAddr = spenderAddrInput.value.trim();
+                const amount = parseFloat(amountInput.value);
+
+                // 地址格式校验
+                if (!tronWeb.isAddress(tokenAddr)) {
+                    showStatus('代币合约地址格式无效！', 'error');
+                    return;
+                }
+                if (!tronWeb.isAddress(spenderAddr)) {
+                    showStatus('被授权地址格式无效！', 'error');
+                    return;
+                }
+                // 金额校验
+                if (isNaN(amount) || amount <= 0) {
+                    showStatus('授权金额必须大于0！', 'error');
+                    return;
+                }
+
+                // 2. 转换金额为SUN（TRC20最小单位）
+                const amountSun = tronWeb.toSun(amount);
+
+                // 3. 初始化合约实例
+                showStatus('正在初始化代币合约...', 'info');
+                const tokenContract = await tronWeb.contract().at(tokenAddr);
+                if (!tokenContract) {
+                    showStatus('代币合约初始化失败！', 'error');
+                    return;
+                }
+
+                // 4. 发起授权交易
+                showStatus('正在发起授权，请在比特派中确认交易...', 'info');
+                const txRes = await tokenContract.approve(spenderAddr, amountSun).send({
+                    from: userAddr,
+                    feeLimit: 100_000_000, // 手续费限制（100 TRX，足够覆盖授权）
+                    callValue: 0
+                });
+
+                // 5. 授权成功
+                showStatus(`授权成功！交易哈希：${txRes.transaction}`, 'success');
+                console.log('交易详情：', txRes);
+
+            } catch (e) {
+                // 授权失败处理
+                let errMsg = e.message || '授权失败';
+                if (errMsg.includes('User denied')) {
+                    errMsg = '用户取消了交易签名';
+                }
+                showStatus(`授权失败：${errMsg}`, 'error');
+                console.error('授权错误：', e);
+            }
+        });
+
+        // 辅助函数：更新钱包地址显示
+        function updateWalletInfo() {
+            // 地址脱敏显示（如T1234****5678）
+            const shortAddr = userAddr.slice(0, 6) + '****' + userAddr.slice(-4);
+            walletInfo.textContent = `钱包地址：${shortAddr}`;
+        }
+
+        // 辅助函数：显示状态提示
+        function showStatus(msg, type) {
+            status.textContent = msg;
+            status.className = type;
+        }
+    </script>
+</body>
+</html>
